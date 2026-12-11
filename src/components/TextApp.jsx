@@ -10,55 +10,47 @@ function TextApp(props) {
     // Set to true to block the user from sending another message
     const [isLoading, setIsLoading] = useState(false);
 
-    const [messages, setMessages] = useState([]);
+    const { messages, setMessages, persona } = props;
+    const [error, setError] = useState('');
     const inputRef = useRef();
+    const pending = useRef(null);
+    useEffect(() => () => pending.current?.abort(), []);
 
-    /**
-     * Called when the TextApp initially mounts.
-     */
-    async function handleWelcome() {
-        if (messages.length === 0) {
-            addMessage(Constants.Roles.Assistant, "Welcome!");            
-        }
-    }
-
-    /**
-     * Called whenever the "Send" button is pressed.
-     * @param {Event} e default form event; used to prevent from reloading the page.
-     */
     async function handleSend(e) {
         e?.preventDefault();
         const input = inputRef.current.value?.trim();
+        if (!input || pending.current) return;
+        const controller = new AbortController();
+        pending.current = controller;
+        const history = [...messages, { role: Constants.Roles.User, content: input }];
+        setMessages(history);
+        inputRef.current.value = '';
+        setError('');
         setIsLoading(true);
-        if(input) {
-            addMessage(Constants.Roles.User, input);
-            inputRef.current.value = "";
-            
-            addMessage(Constants.Roles.Assistant, "I should respond to the user...");            
+        try {
+            const response = await fetch('https://cs571api.cs.wisc.edu/rest/s26/hw10/completions', {
+                method: 'POST', signal: controller.signal,
+                headers: { 'Content-Type': 'application/json', 'X-CS571-ID': globalThis.CS571.getBadgerId() },
+                body: JSON.stringify([{ role: Constants.Roles.Developer, content: persona.prompt }, ...history])
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.msg || 'Unable to get a reply. Please try again.');
+            if (typeof data.msg !== 'string') throw new Error('The server returned an invalid reply.');
+            if (!controller.signal.aborted) setMessages([...history, { role: Constants.Roles.Assistant, content: data.msg }]);
+        } catch (err) {
+            if (!controller.signal.aborted) setError(err.message);
+        } finally {
+            if (!controller.signal.aborted) {
+                pending.current = null;
+                setIsLoading(false);
+            }
         }
-        setIsLoading(false);
     }
-
-    /**
-     * Adds a message to the ongoing TextAppMessageList
-     * 
-     * @param {string} role The role of the message; either "user", "assistant", or "developer"
-     * @param {*} content The content of the message
-     */
-    function addMessage(role, content) {
-        setMessages(o => [...o, {
-            role: role,
-            content: content
-        }]);
-    }
-
-    useEffect(() => {
-        handleWelcome();
-    }, []);
 
     return (
         <div className="app">
-            <TextAppMessageList messages={messages}/>
+            <TextAppMessageList messages={messages.filter(m => [Constants.Roles.User, Constants.Roles.Assistant].includes(m.role))}/>
+            {error && <p role="alert">{error}</p>}
             {isLoading ? <BeatLoader color="#36d7b7"/> : <></>}
             <div className="input-area">
                 <Form className="inline-form" onSubmit={handleSend}>
