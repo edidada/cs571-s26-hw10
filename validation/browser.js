@@ -5,6 +5,7 @@ async (page) => {
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({path:'node_modules/bootstrap/dist/css/bootstrap.min.css',contentType:'text/css'}));
   await page.route('https://cs571api.cs.wisc.edu/**',async route=>{
+    try {
     const req=route.request();
     if(req.url().endsWith('badgerguard.js'))return route.fulfill({contentType:'application/javascript',body:'window.CS571={getBadgerId:()=>"fixture-only"};'});
     assert(req.url().endsWith('/s26/hw10/completions'),'only expected fixture API');
@@ -16,9 +17,10 @@ async (page) => {
     assert(history.every(m=>['developer','user','assistant'].includes(m.role)&&typeof m.content==='string'),'message schema');
     const last=history.at(-1).content;
     if(last==='failure')return route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({msg:'Fixture failure'})});
-    if(last==='slow')await new Promise(resolve=>setTimeout(resolve,1800));
+    if(last==='slow')await page.waitForTimeout(1800);
     const msg=last==='slow'?'Old stale reply':history[0].content.includes('pirate')?'Ahoy matey fixture reply':history[0].content.includes('Garden Guide')?'Garden fixture reply':'Bucky fixture reply';
     try {await route.fulfill({contentType:'application/json',body:JSON.stringify({msg})});}catch { /* Persona switch aborts the old request. */ }
+    } catch(error) { errors.push('Fixture route: '+error.message); await route.abort().catch(()=>{}); }
   });
   await page.goto('__ROOT__');
   await page.evaluate(()=>localStorage.clear());await page.reload();
